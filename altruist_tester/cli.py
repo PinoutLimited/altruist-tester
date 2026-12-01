@@ -1988,6 +1988,7 @@ def run(
                 observation_settings=dict(tester_config.observation_settings),
                 observation_rules=dict(tester_config.observation_rules),
                 observation_activity_only=tester_config.observation_activity_only,
+                warn_on_damaged_records=tester_config.warn_on_damaged_records,
                 **({"expected_device_id": expected_mac} if expected_mac else {}),
             )
     except SerialSettingsError as exc:

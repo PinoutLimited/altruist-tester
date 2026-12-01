@@ -213,6 +213,8 @@ def _append_final_report_details(lines: list[str], details: dict[str, Any]) -> N
                             "acceptance",
                             "expected_settings",
                             "activity_only",
+                            "warn_on_damaged_records",
+                            "damaged_records",
                             "probe_baselines",
                             "profile_rules",
                             "profile_error",

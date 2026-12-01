@@ -10,10 +10,11 @@ from altruist_tester.samples import SensorSample
 from altruist_tester.sensor_acceptance import (
     SensorAcceptanceLedger,
     acceptance_findings,
+    check_observation_cadence,
     elapsed,
     finding,
 )
-from altruist_tester.sensor_contract import metric_channel, parse_contract
+from altruist_tester.sensor_contract import METRICS, metric_channel, parse_contract
 
 MARKER = '"_observations"'
 parse_sensor_observation = parse_contract
@@ -28,6 +29,7 @@ class SensorObservationTracker:
     expected_settings: dict | None = None
     profile_rules: dict = field(default_factory=dict)
     activity_only: tuple[str, ...] = ()
+    warn_on_damaged_records: bool = False
     _probe_baselines: dict[str, int] = field(default_factory=dict)
     profile_error: dict | None = None
     selected: bool = False
@@ -36,6 +38,7 @@ class SensorObservationTracker:
     missed_snapshots: int = 0
     unobserved_updates: int = 0
     issues: Counter = field(default_factory=Counter)
+    damaged_records: dict[str, dict] = field(default_factory=dict)
     coverage: Counter = field(default_factory=Counter)
     outside_profile: Counter = field(default_factory=Counter)
     latest: dict[tuple[str, str], dict] = field(default_factory=dict)
@@ -55,8 +58,24 @@ class SensorObservationTracker:
         try:
             snapshot = parse_sensor_observation(line)
         except ValueError as exc:
-            self.issues[str(exc)] += 1
-            return {"invalid_reason": str(exc)}, []
+            reason = str(exc)
+            self.issues[reason] += 1
+            # Explicit firmware and identity errors still fail in the limited mode.
+            if self.warn_on_damaged_records and reason not in {
+                "unknown_version",
+                "snapshot_overflow",
+                "invalid_snapshot_error",
+                "invalid_device_id",
+                "invalid_boot_id",
+                "invalid_model",
+            }:
+                timestamp = received.isoformat()
+                damage = self.damaged_records.setdefault(
+                    reason, {"count": 0, "first_seen": timestamp}
+                )
+                damage["count"] += 1
+                damage["last_seen"] = timestamp
+            return {"invalid_reason": reason}, []
         assert snapshot is not None
         self.snapshots += 1
         device = snapshot["device_id"].upper()
@@ -246,6 +265,7 @@ class SensorObservationTracker:
             "expected_settings": self.expected_settings,
             "profile_rules": self.profile_rules,
             "activity_only": list(self.activity_only),
+            "warn_on_damaged_records": self.warn_on_damaged_records,
             "probe_baselines": dict(self._probe_baselines),
             "profile_error": self.profile_error,
             "selected": self.selected,
@@ -255,6 +275,7 @@ class SensorObservationTracker:
             "missed_snapshots": self.missed_snapshots,
             "unobserved_updates": self.unobserved_updates,
             "issues": dict(self.issues),
+            "damaged_records": dict(self.damaged_records),
             "coverage": dict(self.coverage),
             "outside_profile": dict(self.outside_profile),
             "sensors": [
@@ -284,13 +305,44 @@ def observation_findings(
                 "rule": "sensor_observations",
             }
         ]
+    activity = activity_findings(report, reference_time)
+    warn_on_damage = False
+    if report.get("warn_on_damaged_records"):
+        covered = {
+            (item.sensor, item.metric)
+            for item in check_observation_cadence(report, reference_time).findings
+            if item.samples_count >= 3 and item.status != "fail"
+        }
+        missing = [
+            f"{sensor}/{metric}"
+            for sensor in ("BME280", "SDS")
+            for metric in sorted(METRICS[sensor])
+            if (sensor, metric) not in covered
+        ]
+        if missing:
+            findings.append(
+                finding(
+                    "fail",
+                    "SENSOR_OBSERVATION_INSUFFICIENT_COVERAGE",
+                    "Need three capture measurements per metric within cadence "
+                    "limits: " + ", ".join(missing),
+                )
+            )
+        warn_on_damage = not missing and all(
+            item["severity"] != "fail" for item in activity
+        )
     for reason, count in report.get("issues", {}).items():
+        damage = report.get("damaged_records", {}).get(reason, {})
         findings.append(
             {
-                "severity": "fail",
+                "severity": "warn"
+                if warn_on_damage and count == damage.get("count")
+                else "fail",
                 "code": "SENSOR_OBSERVATION_" + reason.upper(),
                 "message": f"Local sensor contract: {reason} ({count})",
                 "rule": "sensor_observations",
+                "first_seen": damage.get("first_seen"),
+                "last_seen": damage.get("last_seen"),
             }
         )
     for reason, count in report.get("coverage", {}).items():
@@ -303,7 +355,7 @@ def observation_findings(
             }
         )
     findings.extend(acceptance_findings(report, reference_time))
-    findings.extend(activity_findings(report, reference_time))
+    findings.extend(activity)
     return findings
 
 

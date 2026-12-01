@@ -562,6 +562,7 @@ def capture_raw_serial(
     observation_settings: dict | None = None,
     observation_rules: dict | None = None,
     observation_activity_only: tuple[str, ...] = (),
+    warn_on_damaged_records: bool = False,
 ) -> SerialLogStats:
     """Capture raw serial output until the requested duration elapses.
 
@@ -610,6 +611,7 @@ def capture_raw_serial(
         expected_settings=observation_settings,
         profile_rules=observation_rules or {},
         activity_only=observation_activity_only,
+        warn_on_damaged_records=warn_on_damaged_records,
     )
     upload_stats = UploadStats()
     serial_device_ids: list[str] = []

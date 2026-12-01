@@ -821,6 +821,13 @@ The capture uses this source from the start; malformed or absent observations
 cannot fall back to PAYLOAD or ordinary sensor JSON. Missing telemetry produces
 FAIL/exit 1. Full JSON extraction remains available through diagnostic commands.
 
+For a limited Urban check, set `warn_on_damaged_records = true` under
+`[observations]` in the Urban activity profile. It requires fresh ICS43434
+activity and at least three successful in-capture measurements per BME280
+and SDS011 metric within the cadence limits. With that evidence, rejected
+UART records can produce WARN. See the
+[operator procedure](docs/raspberry-pi-24h-runbook.md#limited-activity-checks).
+
 For slow sensors, cadence uses the explicit profile's measurement interval T:
 WARN at gap/age >=T+60 seconds, FAIL at >=2T+300 seconds. The first successful
 measurement has a separate wait window: WARN at >=T+60, FAIL at >=T+300.
@@ -860,9 +867,10 @@ budget breach. No error rate is inferred from UART line counts.
 
 Known sensor read/init SUBSYSTEM reasons corroborated by the v2 ledger are
 reported as warnings, with failure/recovery decided by that ledger. Unmatched
-subsystem errors, overflow/contract errors, crashes and runtime/identity failures
-keep their failure behavior. The sensor first-wait windows replace the common
-startup deadline for sensor data; HEALTH/BUILD/BOOT startup checks remain.
+subsystem errors, snapshot overflow, contradictory counters/history, crashes
+and runtime/identity failures keep their failure behavior. The sensor first-wait
+windows replace the common startup deadline for sensor data. HEALTH/BUILD/BOOT
+startup checks remain.
 
 Cadence and flatline retain measurement time and provenance.
 `summary.sensor_observations.acceptance` and the UART report section retain
