@@ -547,7 +547,8 @@ stops capture immediately with
 exit 2. Inspect `sensor_observations.profile_error`, expected settings, declared
 settings and BUILD in summary/report, correct the environment/profile, and start
 a new capture. This outcome is a setup problem, not a sensor defect. Missing
-required fields and contradictory counters/history remain FAIL/exit 1.
+required fields fail acceptance by default. Contradictory counters and history
+remain FAIL/exit 1.
 
 
 ### Interpret UART v2 acceptance evidence
@@ -590,3 +591,12 @@ check returns WARN and does not establish measurement validity or full sensor
 acceptance. Use the ordinary profiles for full acceptance. Do not interpret
 exit 0 from an activity profile as a passed burn-in. Review the selected
 activity channels and probe evidence in summary/report.
+
+For a temporary Urban activity check, set `warn_on_damaged_records = true`
+under `[observations]` in a copy of the Urban activity profile. Keep the
+BME280 and SDS settings and `ICS43434.main` activity check. At least three
+fresh measurements per BME280 and SDS metric within the cadence limits and
+fresh microphone activity are required. With that evidence, rejected
+individual UART records can warn. Check the counts and first/last timestamps
+in `sensor_observations.damaged_records`. The sensor failure budget, runtime
+checks and identity checks continue to apply.

@@ -4,6 +4,7 @@ import copy
 import json
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +18,7 @@ from altruist_tester.sensor_observations import (
 )
 from altruist_tester.serial_logger import SerialLogStats
 from tests.helpers import sample_record, sample_series, uart_snapshot
-from tests.test_sensor_acceptance import START, audio
+from tests.test_sensor_acceptance import START, audio, fail_cycle, slow
 
 
 def limited(
@@ -285,8 +286,6 @@ def test_mode_requires_known_unique_channels_and_explicit_settings(tmp_path, val
     "model,pair", [("urban", "ICS43434.main"), ("insight", "BME680.gas")]
 )
 def test_activity_example_profiles_are_explicit(model, pair):
-    from pathlib import Path
-
     profile = Path(__file__).parents[1] / "configs" / f"{model}-activity.example.toml"
     config = load_tester_config(profile)
     assert config.observation_activity_only == (pair,)
@@ -365,6 +364,7 @@ noise_window_active_ms = 300000
     )
     assert result.exit_code == expected_exit, result.output
     assert forwarded["observation_activity_only"] == ("ICS43434.main",)
+    assert forwarded["warn_on_damaged_records"] is False
     run = next(output.iterdir())
     summary = json.loads((run / "summary.json").read_text())
     assert summary["verdict"] == verdict
@@ -372,3 +372,89 @@ noise_window_active_ms = 300000
     assert summary["sensor_observations"]["probe_baselines"] == {"ICS43434.main": 0}
     report = (run / "report.txt").read_text()
     assert "activity_only" in report and "measurement validity" in report
+
+
+@pytest.mark.parametrize(
+    "enabled,cycles,mic_active,severity",
+    [
+        (True, 3, True, "warn"),
+        (False, 3, True, "fail"),
+        (True, 2, True, "fail"),
+        (True, 3, False, "fail"),
+    ],
+)
+def test_damaged_records_require_fresh_urban_coverage(
+    tmp_path, enabled, cycles, mic_active, severity
+):
+    example = Path(__file__).parents[1] / "configs" / "urban-activity.example.toml"
+    profile = tmp_path / "urban.toml"
+    profile.write_text(
+        example.read_text().replace(
+            "# warn_on_damaged_records = true",
+            f"warn_on_damaged_records = {str(enabled).lower()}",
+        )
+    )
+    config = load_tester_config(profile)
+    assert config.warn_on_damaged_records is enabled
+    tracker = SensorObservationTracker(
+        capture_started_at=START,
+        activity_only=config.observation_activity_only,
+        warn_on_damaged_records=config.warn_on_damaged_records,
+    )
+    feed(tracker, limited())
+    for seq in range(1, cycles + 1):
+        feed(tracker, slow("BME280", at=seq * 1000, seq=seq))
+        sds = slow("SDS", at=seq * 1000, seq=seq)
+        feed(tracker, sds)
+    feed(
+        tracker,
+        limited(
+            at=4000,
+            seq=2,
+            attempts=1,
+            activity=int(mic_active),
+            result="activity" if mic_active else "no_activity",
+            previous=1000,
+        ),
+    )
+    assert any(
+        item["code"] == "SENSOR_OBSERVATION_INSUFFICIENT_COVERAGE"
+        for item in findings(tracker)
+    ) == (enabled and cycles < 3)
+    if enabled and severity == "warn":
+        # Accepted failure evidence must survive damaged neighbouring frames.
+        sds = fail_cycle(sds, at=5000)
+        feed(tracker, sds)
+        feed(tracker, fail_cycle(sds, at=7000))
+        assert any(
+            item["code"] == "SENSOR_ERROR_BUDGET" and item["severity"] == "fail"
+            for item in findings(tracker)
+        )
+
+    damaged_at = START + timedelta(seconds=9)
+    event, samples = tracker.feed('{"_observations":', damaged_at)
+    assert event == {"invalid_reason": "invalid_json"}
+    assert samples == []
+    result = {item["code"]: item for item in findings(tracker)}
+    damage = result["SENSOR_OBSERVATION_INVALID_JSON"]
+    assert damage["severity"] == severity
+    if enabled:
+        assert damage["first_seen"] == damage["last_seen"] == damaged_at.isoformat()
+        tracker.feed('{"_observations":{"version":3}}', damaged_at)
+        other = slow(seq=4, at=9000)
+        other["_observations"]["device_id"] = "1051DB010C71"
+        tracker.feed(json.dumps(other), damaged_at)
+        failures = {
+            item["code"] for item in findings(tracker) if item["severity"] == "fail"
+        }
+        assert {
+            "SENSOR_OBSERVATION_UNKNOWN_VERSION",
+            "SENSOR_OBSERVATION_IDENTITY_CONFLICT",
+        } <= failures
+
+
+def test_damaged_record_option_requires_urban_activity_profile(tmp_path):
+    profile = tmp_path / "profile.toml"
+    profile.write_text("[observations]\nwarn_on_damaged_records = true\n")
+    with pytest.raises(ConfigError, match="requires BME280 and SDS settings"):
+        load_tester_config(profile)

@@ -476,3 +476,14 @@ including host tail. The selected physical channels are excluded from
 measurement presence/cadence; their null values never enter ranges/flatline.
 Other channels, including BME680 environment, keep full acceptance rules.
 Expected settings mismatch/change still stops capture with CLI 2.
+
+Urban profiles with BME280 and SDS settings and `ICS43434.main` activity-only
+may explicitly set `observations.warn_on_damaged_records = true`. The tester
+requires at least three distinct successful capture measurements for each
+BME280 and SDS metric within the cadence limits, plus fresh microphone
+activity. With sufficient evidence, rejected individual records can warn.
+Unsupported wire versions, firmware-reported snapshot errors, invalid
+device/model/boot identifiers and contradictions across accepted records
+still fail. Damaged records supply no measurements. The summary and device
+report retain candidate record counts and first/last timestamps by reason.
+Without this option, record errors fail acceptance.

@@ -86,6 +86,7 @@ class TesterConfig:
     observation_settings: Mapping[str, dict] = field(default_factory=dict)
     observation_rules: Mapping[str, str] = field(default_factory=dict)
     observation_activity_only: tuple[str, ...] = ()
+    warn_on_damaged_records: bool = False
 
     @classmethod
     def defaults(cls) -> TesterConfig:
@@ -568,9 +569,23 @@ def load_tester_config(path: Path | None) -> TesterConfig:
     )
 
     settings, rules = _observation_profile(data)
+    activity_only = _activity_only(data, settings)
+    warn_on_damaged_records = _bool_value(
+        _optional_table(data, "observations").get("warn_on_damaged_records"),
+        "observations.warn_on_damaged_records",
+        False,
+    )
+    if warn_on_damaged_records and (
+        "ICS43434.main" not in activity_only or not {"BME280", "SDS"} <= settings.keys()
+    ):
+        raise ConfigError(
+            "observations.warn_on_damaged_records requires BME280 and SDS settings "
+            "and ICS43434.main activity-only acceptance"
+        )
     return TesterConfig(
         observation_settings=settings,
-        observation_activity_only=_activity_only(data, settings),
+        observation_activity_only=activity_only,
+        warn_on_damaged_records=warn_on_damaged_records,
         observation_rules=rules,
         expected_sensors=_string_tuple(expect.get("sensors"), "expect.sensors"),
         expected_metrics=_string_tuple(expect.get("metrics"), "expect.metrics"),
@@ -635,6 +650,7 @@ def _observation_profile(data: Mapping[str, Any]) -> tuple[dict, dict]:
         "firmware_source",
         "settings_rule",
         "activity_only",
+        "warn_on_damaged_records",
     }
     if unknown:
         raise ConfigError(f"Unknown observations fields: {sorted(unknown)}")
