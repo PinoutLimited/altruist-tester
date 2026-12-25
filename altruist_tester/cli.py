@@ -2570,7 +2570,12 @@ def run(
     try:
         write_worker_status(status_file, "OPENING", message=str(resolved_port))
         verify_expected_usb()
-        with serial.Serial(str(resolved_port), baudrate=baud, timeout=1) as serial_port:
+        try:
+            connection = serial.Serial(str(resolved_port), baudrate=baud, timeout=1)
+        except OSError as exc:
+            # POSIX control-line setup can raise a bare OSError before capture.
+            raise serial.SerialException(str(exc)) from exc
+        with connection as serial_port:
             verify_expected_usb()
             if sound:
                 _show_sound(sound)

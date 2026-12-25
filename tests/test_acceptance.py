@@ -489,6 +489,7 @@ expected_mac = "{MAC}"
         ("changed_usb", "HOLD"),
         ("damaged_build", "HOLD"),
         ("wrong_uart", "HOLD"),
+        ("open_protocol", "RETEST"),
         ("disconnect", "RETEST"),
         ("panic", "FAIL"),
         ("mismatch", "HOLD"),
@@ -527,6 +528,8 @@ def test_run_errors_preserve_exit_and_give_action(monkeypatch, tmp_path, case, a
     class Reader:
         def __init__(self, *args, **kwargs):
             assert case not in ("wrong_usb", "unknown_usb")
+            if case == "open_protocol":
+                raise OSError(71, "Protocol error")
             if case == "changed_usb":
                 monkeypatch.setattr(
                     "altruist_tester.cli.list_serial_ports",
@@ -570,7 +573,10 @@ def test_run_errors_preserve_exit_and_give_action(monkeypatch, tmp_path, case, a
     summary = json.loads((run / "summary.json").read_text())
     assert summary["acceptance"]["decision"] == action
     assert "verdict" not in summary
-    if case not in ("wrong_usb", "unknown_usb", "changed_usb"):
+    if case == "open_protocol":
+        assert summary["acceptance"]["reason"] == "serial_open_failed"
+        assert "[Errno 71] Protocol error" in summary["message"]
+    elif case not in ("wrong_usb", "unknown_usb", "changed_usb"):
         assert (run / "serial.log").read_bytes() == b"".join(lines)
     if case == "unknown_usb":
         assert summary["device_identity"]["device_id"] is None
