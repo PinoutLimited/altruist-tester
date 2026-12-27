@@ -213,6 +213,12 @@ uv run altruist-tester batch --config runs/configs/pair.toml \
    When the USB and UART IDs conflict, look up each MAC and verify the
    physical labels and port assignments. A conflicting slot cannot be
    linked as a retry. Resolve the mismatch before starting a new batch.
+   Compare `sensor_failures` in the MAC history across attempts. Each name
+   identifies a channel with a positive failure count in
+   `measurement_coverage.recovery`. A linked production report flags matching
+   channels on the same confirmed unit even when the previous decision
+   addressed a UART problem. Review both sensor journals before retrying.
+   The warning alone does not change the decision or establish a cause.
    Record the links to all attempts in the unit's final checklist.
 7. Finish the manual checks and verify the actual release build and first
    start against the approved configuration. Keep incomplete units aside.

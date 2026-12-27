@@ -220,7 +220,10 @@ uv run altruist-tester batch-review runs/batch_ID
 ```
 
 Replace `runs/batch_ID` with the actual directory. History searches one
-output root for standalone mode runs and batch slots. Without a MAC it
+output root for standalone mode runs and batch slots. With a MAC it lists
+`sensor_failures` by channel for confirmed units, even if a UART issue
+determined the decision. For linked production repeats, review warnings
+about the same channel failing in both captures. Without a MAC it
 summarizes attempts by model, mode, firmware and USB path. It flags brownouts
 on the same USB path across different confirmed units. Keep histories from
 different stands separate because USB paths can coincide. Review incomplete
