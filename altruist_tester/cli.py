@@ -62,7 +62,12 @@ from altruist_tester.config import (
     validate_batch_config,
 )
 from altruist_tester.duration import DurationParseError, parse_duration_seconds
-from altruist_tester.history import build_commit, quality_lines, read_attempts
+from altruist_tester.history import (
+    build_commit,
+    failed_sensor_channels,
+    quality_lines,
+    read_attempts,
+)
 from altruist_tester.identity import (
     DeviceIdentity,
     detect_device_identity,
@@ -1266,11 +1271,31 @@ def _write_final_batch_artifacts(
             if slot.previous_batch:
                 device["previous_batch"] = str(slot.previous_batch)
             if mode == "production" and slot.previous_device:
-                device["acceptance"] = production_repeat(
+                choice = production_repeat(
                     slot.previous_device,
                     device,
                     artifacts.config.duration_seconds,
                 )
+                repeated = failed_sensor_channels(
+                    slot.previous_device
+                ) & failed_sensor_channels(device)
+                if (
+                    repeated
+                    and choice["reason"] != "SENSOR_FAILURE_REPEATED"
+                    and slot.previous_device.get("device_id") == device["expected_mac"]
+                    and _device_identity_value(device, "device_id")
+                    == device["expected_mac"]
+                    and not _device_identity_value(device, "conflicts")
+                ):
+                    channels = ", ".join(sorted(repeated))
+                    choice = dict(
+                        choice,
+                        action=(
+                            f"Repeated sensor failure on {channels}. "
+                            f"Review both captures. {choice['action']}"
+                        ),
+                    )
+                device["acceptance"] = choice
     aggregate = _batch_aggregate(device_results)
     if mode:
         aggregate["acceptance_counts"] = dict(
@@ -1842,6 +1867,8 @@ def history(
             )
         elif not row["observed"]:
             line += " ID unconfirmed"
+        elif row["sensor_failures"]:
+            line += f" sensor_failures={','.join(row['sensor_failures'])}"
         line += f" {row['path']}"
         if row["previous"]:
             line += f" previous={row['previous']}"
@@ -2570,7 +2597,12 @@ def run(
     try:
         write_worker_status(status_file, "OPENING", message=str(resolved_port))
         verify_expected_usb()
-        with serial.Serial(str(resolved_port), baudrate=baud, timeout=1) as serial_port:
+        try:
+            connection = serial.Serial(str(resolved_port), baudrate=baud, timeout=1)
+        except OSError as exc:
+            # POSIX control-line setup can raise a bare OSError before capture.
+            raise serial.SerialException(str(exc)) from exc
+        with connection as serial_port:
             verify_expected_usb()
             if sound:
                 _show_sound(sound)

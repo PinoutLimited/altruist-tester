@@ -14,6 +14,28 @@ from altruist_tester.config import (
     parse_mac,
 )
 from altruist_tester.parsers.build_events import commit_id
+from altruist_tester.sensor_contract import METRICS, metric_channel
+
+SENSOR_CHANNELS = {
+    f"{sensor}.{metric_channel(sensor, metric)}"
+    for sensor, metrics in METRICS.items()
+    for metric in metrics
+}
+
+
+def failed_sensor_channels(device: dict) -> set[str]:
+    coverage = device.get("measurement_coverage")
+    recovery = coverage.get("recovery") if isinstance(coverage, dict) else None
+    if not isinstance(recovery, dict):
+        return set()
+    return {
+        key
+        for key, row in recovery.items()
+        if key in SENSOR_CHANNELS
+        and isinstance(row, dict)
+        and type(row.get("failed")) is int
+        and row["failed"] > 0
+    }
 
 
 def build_commit(summary: dict) -> str:
@@ -93,6 +115,9 @@ def _attempt(summary: dict, device: dict, path: Path) -> dict:
         expected=expected,
         observed=observed,
         conflict=conflict,
+        sensor_failures=sorted(failed_sensor_channels(device))
+        if observed and not conflict and summary.get("finished_at")
+        else [],
         decision=action,
         reason=reason,
         verdict=device.get("verdict") or "-",

@@ -271,3 +271,31 @@ def test_brownout_history_requires_distinct_confirmed_devices(tmp_path):
     record("two", OTHER, OTHER)
     result = CliRunner().invoke(app, args)
     assert "BROWNOUT on USB pci-0:1.1 across 2 confirmed devices" in result.output
+
+
+def test_history_shows_confirmed_channel_failures_despite_uart_retry(tmp_path):
+    for name, observed in (("confirmed", MAC), ("conflict", OTHER), ("unknown", None)):
+        save(
+            tmp_path,
+            name,
+            device_identity={"device_id": observed},
+            verdict="FAIL",
+            acceptance=dict(
+                mode="production",
+                decision="RETEST",
+                reason="SENSOR_OBSERVATION_INVALID_JSON",
+                shipment_authorized=False,
+            ),
+            measurement_coverage=dict(
+                recovery={
+                    "SDS.main": {"failed": 1},
+                    "BME280.main": {"failed": 0},
+                    "private": {"failed": 1},
+                }
+            ),
+        )
+    result = history(tmp_path)
+    assert result.exit_code == 0
+    assert result.output.count("sensor_failures=SDS.main") == 1
+    assert "BME280.main" not in result.output and "private" not in result.output
+    assert result.output.count("RETEST [SENSOR_OBSERVATION_INVALID_JSON]") == 3

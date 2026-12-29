@@ -489,6 +489,7 @@ expected_mac = "{MAC}"
         ("changed_usb", "HOLD"),
         ("damaged_build", "HOLD"),
         ("wrong_uart", "HOLD"),
+        ("open_protocol", "RETEST"),
         ("disconnect", "RETEST"),
         ("panic", "FAIL"),
         ("mismatch", "HOLD"),
@@ -527,6 +528,8 @@ def test_run_errors_preserve_exit_and_give_action(monkeypatch, tmp_path, case, a
     class Reader:
         def __init__(self, *args, **kwargs):
             assert case not in ("wrong_usb", "unknown_usb")
+            if case == "open_protocol":
+                raise OSError(71, "Protocol error")
             if case == "changed_usb":
                 monkeypatch.setattr(
                     "altruist_tester.cli.list_serial_ports",
@@ -570,7 +573,10 @@ def test_run_errors_preserve_exit_and_give_action(monkeypatch, tmp_path, case, a
     summary = json.loads((run / "summary.json").read_text())
     assert summary["acceptance"]["decision"] == action
     assert "verdict" not in summary
-    if case not in ("wrong_usb", "unknown_usb", "changed_usb"):
+    if case == "open_protocol":
+        assert summary["acceptance"]["reason"] == "serial_open_failed"
+        assert "[Errno 71] Protocol error" in summary["message"]
+    elif case not in ("wrong_usb", "unknown_usb", "changed_usb"):
         assert (run / "serial.log").read_bytes() == b"".join(lines)
     if case == "unknown_usb":
         assert summary["device_identity"]["device_id"] is None
@@ -935,6 +941,8 @@ config = "{PROFILE}"
     [
         ("clean", "PASS", "SENSOR_RECOVERY_CLEARED"),
         ("short", "HOLD", "SENSOR_RETEST_INCOMPLETE"),
+        ("uart", "RETEST", "SENSOR_RECOVERY_RETEST"),
+        ("uart_unknown", "RETEST", "SENSOR_RECOVERY_RETEST"),
         ("same", "FAIL", "SENSOR_FAILURE_REPEATED"),
         ("different", "HOLD", "MULTIPLE_SENSOR_INCIDENTS"),
         ("prior_fail", "HOLD", "PRIOR_BLOCKER"),
@@ -1003,6 +1011,14 @@ config = "{PROFILE.with_name("urban.example.toml")}"
         capture_elapsed_seconds=5400,
         measurement_coverage=dict(recovery={"BME280.main": recovery}),
     )
+    if case.startswith("uart"):
+        device.update(
+            status="failed",
+            verdict="FAIL",
+            worker_returncode=1,
+            device_id=None if case == "uart_unknown" else MAC,
+            acceptance={**choice, "reason": "SENSOR_OBSERVATION_INVALID_JSON"},
+        )
     report.write_text(
         json.dumps(
             dict(
@@ -1022,8 +1038,8 @@ config = "{PROFILE.with_name("urban.example.toml")}"
     )
     healthy["device_identity"]["device_id"] = MAC
     healthy["acceptance"] = assess_capture("production", "urban", MAC, healthy)
-    if case in ("same", "different"):
-        channel = "BME280.main" if case == "same" else "SDS.main"
+    if case in ("same", "different", "uart", "uart_unknown"):
+        channel = "SDS.main" if case == "different" else "BME280.main"
         healthy.update(
             verdict="WARN",
             measurement_coverage=dict(recovery={channel: recovery}),
@@ -1110,6 +1126,11 @@ config = "{PROFILE.with_name("urban.example.toml")}"
     assert (
         reason in result.output and reason in (batch / "batch_report.txt").read_text()
     )
+    if case.startswith("uart"):
+        for text in (result.output, (batch / "batch_report.txt").read_text()):
+            assert (
+                "Repeated sensor failure on BME280.main" in " ".join(text.split())
+            ) == (case == "uart")
     assert report.read_bytes() == original
     history = runner.invoke(app, ["history", "--runs-dir", str(output), "--mac", MAC])
     assert reason in history.output
